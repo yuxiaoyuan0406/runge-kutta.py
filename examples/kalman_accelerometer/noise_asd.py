@@ -21,18 +21,26 @@ Usage (project root)::
         -o data/noise-asd-125hz_sine_1
 '''
 import argparse
+import importlib.util
 import json
 import os
 import sys
 
 import numpy as np
 
+# --show needs an interactive backend, and matplotlib fixes its backend when
+# pyplot is first imported (util.plot and compare_priors import it too, and
+# compare_priors forces Agg).  The flag is therefore inspected here, and the
+# backend is switched again in main() before the figure is created.
+SHOW_WINDOW = '--show' in sys.argv
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import matplotlib
-matplotlib.use('Agg')
+if not SHOW_WINDOW:
+    matplotlib.use('Agg')
 from matplotlib import pyplot as plt
 
 import util
@@ -84,7 +92,22 @@ def argue_parser() -> argparse.ArgumentParser:
     parser.add_argument('--top-db', type=float, default=40.0,
                         help='Upper y limit of the ASD figure.')
     parser.add_argument('--dpi', type=int, default=200)
+    parser.add_argument('--show', action='store_true',
+                        help='Open an interactive window (zoom, pan) in addition to '
+                             'writing the PNG; needs a display.  On a headless host '
+                             'matplotlib falls back to Agg and the window is skipped.')
     return parser
+
+
+def interactive_backend():
+    '''
+    Return the first GUI backend whose toolkit is installed, or None.
+    '''
+    for module, backend in (('PyQt5', 'QtAgg'), ('PySide6', 'QtAgg'),
+                            ('tkinter', 'TkAgg')):
+        if importlib.util.find_spec(module) is not None:
+            return backend
+    return None
 
 
 def main(argv=None) -> int:
@@ -119,6 +142,13 @@ def main(argv=None) -> int:
     results = {}
     label = args.label or os.path.basename(os.path.dirname(
         os.path.abspath(args.data).rstrip('/\\'))) or os.path.basename(args.data)
+    if args.show:
+        backend = interactive_backend()
+        if backend is None:
+            print('warning: no GUI toolkit (PyQt5/PySide6/tkinter) found; '
+                  'the figure is only written to disk')
+        else:
+            plt.switch_backend(backend)
     figure, axis = util.default_noise_plot_fig(title=f'Output ASD, {label}')
     for label, signal in signals.items():
         signal_g = signal / STANDARD_GRAVITY
@@ -147,7 +177,14 @@ def main(argv=None) -> int:
     png = os.path.join(args.out, 'noise-asd.png')
     figure.tight_layout()
     figure.savefig(png, dpi=args.dpi, bbox_inches='tight')
-    plt.close(figure)
+    if args.show:
+        print('interactive window open, close it to exit')
+        try:
+            plt.show(block=True)
+        except Exception as error:  # TclError/ImportError on a headless host
+            print(f'could not open a window: {error}')
+    else:
+        plt.close(figure)
 
     report = {
         'data': data.summary(),
