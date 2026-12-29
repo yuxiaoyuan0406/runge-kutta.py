@@ -34,3 +34,17 @@ Use your own parameters:
 # in project root directory
 python examples/spring-damping/spring-damping-experiment.py --param path/to/your/para.json
 ```
+
+### Closed-loop MEMS accelerometer reference (V1.3 frozen)
+
+The frozen Python/SimPy reference closed loop (scheme-A reduced P/I/D, C2V in
+the loop, real plate electrostatic force, second-half duty enablement, integer
+causal scheduling) lives in `examples/closed_loop/`.  See
+`examples/closed_loop/README.md` for the startup instructions, the default
+output contract and the timing verification script.
+
+```bash
+python examples/closed_loop/main.py \
+    --config examples/closed_loop/configs/xiong-2018-baseline.json
+python -m unittest discover -s tests -t .
+```

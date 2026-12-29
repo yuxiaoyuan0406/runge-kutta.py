@@ -5,6 +5,8 @@ Module for electrical force feedback.
 import simpy
 from .system import SystemState
 from .base import ModuleBase
+from .actuator import electrostatic_force
+from .sensor import c2v_voltage
 
 class C2V:
     """Displacement to capacitance changement to voltage changement.
@@ -30,17 +32,7 @@ class C2V:
 
     def x2c2v(self) -> float:
         x = self.system_state.get_displacement()
-        u = x / self.gap
-
-        # Top capacitor and down capacitor
-        C_t = self.C0 / (1 - u)
-        C_b = self.C0 / (1 + u)
-        # Capacitance change
-        delta_C = C_t - C_b
-        # voltage change
-        delta_V = self.k_cv * delta_C
-        
-        return delta_V
+        return c2v_voltage(x, self.C0, self.gap, self.Cf, self.vref)
 
 class ElecFeedback(ModuleBase):
     '''
@@ -94,19 +86,14 @@ class ElecFeedback(ModuleBase):
         Returns:
             float: Electric force
         '''
-        if not self._enabled:
-            u_c = 0
-        else:
-            u_c = self.system_state.pid_cmd
-
-        u = x / self.gap
-
-        # Top capacitor force
-        F_t = self.elec_force_coef * (self.vp - u_c)**2 / (1 - u)**2
-        # Down capacitor force
-        F_b = self.elec_force_coef * (u_c - self.vn)**2 / (1 + u)**2
-
-        return F_t - F_b
+        return electrostatic_force(
+            x,
+            self.system_state.pid_cmd,
+            self._enabled,
+            self.C0,
+            self.gap,
+            self.vref,
+        )
 
     def force_const(self, x: float)-> float:
         """Electric force. 

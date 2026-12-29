@@ -1,96 +1,59 @@
-'''
-Author: Yu Xiaoyuan
-'''
+"""Thin launcher for the fixed closed-loop reference (see module.System).
+
+For the frozen benchmark use ``examples/closed_loop/main.py``.  This root
+entry keeps the historical ``--param`` usage; ``parameters/xiong-2018.json``
+is the default because the old ``default.json`` is a legacy parameter set that
+lacks the scheme-A PID / C2V fields required by the new contract.
+"""
 import argparse
 import json
 import sys
+
 import simpy
-import numpy as np
-import matplotlib
-import matplotlib.pyplot as plt
-from tqdm import tqdm
 
 import module
-import util
-
-matplotlib.use('TkAgg')
-
-
-def external_accel(t: float):
-    '''
-    External Force, nothing unusual.
-    '''
-    return 0.4 * np.sin(2 * np.pi * 2e2 * t)
-    # return 0
 
 
 def argue_parser():
-    '''
-    Arguements.
-    '''
-    parser = argparse.ArgumentParser(
-        description='Run simulation of a mems die.')
-
+    parser = argparse.ArgumentParser(description="Run simulation of a mems die.")
     parser.add_argument(
-        '--param',
-        type=str,
-        help='An optional simulation parameters file in json format',
-        default='parameters/default.json')
-    parser.add_argument('--out',
-                        type=str,
-                        help='Data output file.',
-                        default=f'data/{util.formatted_date_time}-data.json')
-
+        "--param", type=str,
+        help="closed-loop parameter file in json format",
+        default="parameters/xiong-2018.json")
+    parser.add_argument(
+        "--diagnostics", action="store_true", default=False,
+        help="record optional per-step diagnostic channels")
+    parser.add_argument("--duration", type=float, default=None,
+                        help="override runtime [s]")
     return parser.parse_args()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     args = argue_parser()
 
-    print(f'Using parameters from file `{args.param}`.')
-    with open(args.param, 'r', encoding='utf-8', errors='replace') as f:
+    print(f"Using parameters from file `{args.param}`.")
+    with open(args.param, "r", encoding="utf-8", errors="replace") as f:
         param = json.load(f)
-        f.close()
-        json.dump(param, sys.stdout, indent=2)
-
-    runtime = param['runtime']
-    dt = param['mechanic_dt']
+    if args.duration is not None:
+        param["runtime"] = args.duration
+    json.dump(param, sys.stdout, indent=2)
+    print()
 
     env = simpy.Environment(0)
-    system = module.System(env, config=param, extern_accel=external_accel)
+    system = module.System(env, config=param, diagnostics=args.diagnostics)
+    env.run()
 
-    # initial_state = np.array([0., 0.], dtype=np.float64)
-    # spring_system = SpringDampingSystem(
-    #     env=env,
-    #     mass=7.45e-7,
-    #     spring_coef=5.623,
-    #     damping_coef=4.95e-6,
-    #     initial_state=initial_state,
-    #     runtime=runtime,
-    #     dt=dt,
-    #     input_force=external_force,
-    # )
-
-    time_slice = 1000
-    with tqdm(total=time_slice, desc='Running') as pbar:
-        while env.now < runtime:
-            env.run(until=env.now + runtime / time_slice)
-            pbar.update(1)
-
-    disp = util.Signal(np.array(system.spring_system.simulation_data['position']),
-                       t=np.array(system.spring_system.simulation_data['time']),
-                       label='Displacement')
-#   velo = util.Signal(np.array(system.spring_system.simulation_data['velocity']),
-#                      t=np.array(system.spring_system.simulation_data['time']),
-#                      label='Velocity')
-
-
-    util.Signal.plot_all(block=False)
-
-    out = util.Signal(np.array(system.pid.simulation_data['output']),
-                      t=np.array(system.pid.simulation_data['time']),
-                      label='PID out')
-    out.plot_time_domain()
-    out.plot_freq_domain()
-
-    plt.show()
+    res = system.result
+    meta = res.metadata
+    print(json.dumps({
+        "backend": meta["backend"],
+        "N_total": meta["N_total"],
+        "n_ticks": meta["n_ticks"],
+        "x_shape": list(res.x.shape),
+        "pid_cmd_shape": list(res.pid_cmd.shape),
+        "v_meas_shape": list(res.v_meas.shape),
+        "tick_index_shape": list(res.tick_index.shape),
+        "final_state": res.final_state.tolist(),
+        "wall_time_sec": meta["wall_time_sec"],
+        "peak_rss_kb": meta["peak_rss_kb"],
+    }, indent=2))

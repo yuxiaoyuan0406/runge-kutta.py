@@ -1,0 +1,31 @@
+{
+    "runtime": 1.024,
+    "mechanic_dt": 2.44140625e-07,
+    "samp_rate": 128000.0,
+    "fs_pid": 128000.0,
+    "fs_sense": 128000.0,
+    "fs_feedback": 128000.0,
+    "duty_cycle": 0.5,
+    "mass": 2.5e-05,
+    "spring_coef": 859.1382065499873,
+    "damping_coef": 0.002526815470516618,
+    "initial_state": [
+        0.0,
+        0.0
+    ],
+    "a1": 9.0,
+    "a2": 28.0,
+    "a3": 1.667,
+    "pid_target": 0.0,
+    "C0": 5.08e-11,
+    "Cf": 1.1e-11,
+    "gap": 1.545e-06,
+    "v_ref": 4.0,
+    "extern_accel_amp": 9.80665,
+    "extern_accel_freq": 125.0,
+    "thermal_noise_asd": 9.80665e-06,
+    "thermal_noise_mean": 0.0,
+    "noise_seed": 9784,
+    "readout_noise_asd": 0.0,
+    "readout_noise_seed": 9785
+}
