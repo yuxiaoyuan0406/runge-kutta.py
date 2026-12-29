@@ -296,5 +296,133 @@ class TestSystemReference(unittest.TestCase):
             module.System(simpy.Environment(), bad)
 
 
+class TestP2ScalarReference(unittest.TestCase):
+    """P2: pure scalar runner vs SimPy reference and contract checks."""
+
+    def _run_simpy(self, cfg, **kwargs):
+        env = simpy.Environment()
+        system = module.System(env, cfg, **kwargs)
+        env.run()
+        return system.result
+
+    def test_scalar_matches_simpy_deterministic(self):
+        cfg = make_config(256, noise_asd=0.0)
+        ref = self._run_simpy(cfg, diagnostics=True)
+        got = module.run_scalar(cfg, diagnostics=True)
+        self.assertEqual(ref.metadata["backend"], "python-simpy")
+        self.assertEqual(got.metadata["backend"], "python-scalar")
+        self.assertEqual(ref.x.shape, got.x.shape)
+        self.assertEqual(ref.pid_cmd.shape, got.pid_cmd.shape)
+        self.assertEqual(ref.tick_index.shape, got.tick_index.shape)
+        np.testing.assert_array_equal(ref.x, got.x)
+        np.testing.assert_array_equal(ref.pid_cmd, got.pid_cmd)
+        np.testing.assert_array_equal(ref.v_meas, got.v_meas)
+        np.testing.assert_array_equal(ref.tick_index, got.tick_index)
+        np.testing.assert_array_equal(ref.final_state, got.final_state)
+        np.testing.assert_array_equal(ref.v, got.v)
+        np.testing.assert_array_equal(ref.elec_force, got.elec_force)
+        np.testing.assert_array_equal(ref.enabled, got.enabled)
+        self.assertTrue(ref.metadata["noise_source"] == "none")
+
+    def test_scalar_matches_simpy_same_explicit_noise_samples(self):
+        cfg = make_config(256, noise_asd=9.80665e-6, seed=777)
+        noise = module.Noise(
+            cfg["thermal_noise_asd"], cfg["mechanic_dt"], 0.0, seed=cfg["noise_seed"]
+        )
+        samples = np.array([noise.next() for _ in range(256)], dtype=np.float64)
+        self.assertTrue(np.any(samples != 0.0))
+        ref = self._run_simpy(cfg, thermal_noise_samples=samples, diagnostics=True)
+        got = module.run_scalar(cfg, thermal_noise_samples=samples, diagnostics=True)
+        self.assertEqual(ref.metadata["noise_source"], "explicit_samples")
+        self.assertEqual(got.metadata["noise_source"], "explicit_samples")
+        np.testing.assert_array_equal(ref.x, got.x)
+        np.testing.assert_array_equal(ref.v, got.v)
+        np.testing.assert_array_equal(ref.pid_cmd, got.pid_cmd)
+        np.testing.assert_array_equal(ref.thermal_noise, samples)
+        np.testing.assert_array_equal(ref.tick_index, got.tick_index)
+        np.testing.assert_array_equal(ref.enabled, got.enabled)
+
+    def test_scalar_matches_simpy_streaming_noise(self):
+        cfg = make_config(512, noise_asd=1e-5, seed=321)
+        ref = self._run_simpy(cfg, diagnostics=True)
+        got = module.run_scalar(cfg, diagnostics=True)
+        np.testing.assert_array_equal(ref.x, got.x)
+        np.testing.assert_array_equal(ref.pid_cmd, got.pid_cmd)
+        np.testing.assert_array_equal(ref.thermal_noise, got.thermal_noise)
+        self.assertTrue(np.any(ref.thermal_noise != 0.0))
+
+    def test_global_diagnostics_switch_only_records(self):
+        old = module.get_diag_save()
+        cfg = make_config(128, noise_asd=1e-5, seed=55)
+        try:
+            module.set_diag_save(False)
+            self.assertFalse(module.get_diag_save())
+            off = module.run_scalar(cfg)
+            self.assertIsNone(off.v)
+            module.set_diag_save(True)
+            self.assertTrue(module.get_diag_save())
+            on = module.run_scalar(cfg)
+            self.assertIsNotNone(on.v)
+            self.assertIsNotNone(on.thermal_noise)
+            np.testing.assert_array_equal(off.x, on.x)
+            np.testing.assert_array_equal(off.pid_cmd, on.pid_cmd)
+            np.testing.assert_array_equal(off.v_meas, on.v_meas)
+        finally:
+            module.set_diag_save(old)
+
+    def test_open_loop_flags(self):
+        cfg = make_config(64)
+        cfg["enable_feedback"] = False
+        cfg["enable_pid"] = False
+        res = module.run_scalar(cfg, diagnostics=True)
+        self.assertEqual(res.pid_cmd.shape, (0,))
+        self.assertEqual(res.v_meas.shape, (0,))
+        self.assertEqual(res.tick_index.shape, (0,))
+        self.assertFalse(bool(res.enabled.any()))
+        self.assertTrue(bool(np.all(res.elec_force == 0.0)))
+        # Open loop must equal the bare plant RK4 with only the external sine.
+        amp = cfg["extern_accel_amp"]
+        freq = cfg["extern_accel_freq"]
+        x, v = 0.0, 0.0
+        for n in range(64):
+            t = n * DT
+            x, v = rk4_step(
+                x, v, t, DT, cfg["mass"], cfg["spring_coef"], cfg["damping_coef"],
+                lambda tt, xx: amp * math.sin(2 * math.pi * freq * tt), 0.0,
+            )
+        np.testing.assert_array_equal(res.final_state, np.array([x, v]))
+
+    def test_invalid_noise_samples(self):
+        cfg = make_config(64)
+        with self.assertRaises(ValueError):
+            module.run_scalar(cfg, thermal_noise_samples=np.zeros(10))
+        with self.assertRaises(ValueError):
+            module.run_scalar(cfg, thermal_noise_samples=np.full(64, np.nan))
+        with self.assertRaises(ValueError):
+            module.run_scalar(
+                cfg,
+                thermal_noise=module.Noise(1e-5, DT, 0.0, seed=1),
+                thermal_noise_samples=np.zeros(64),
+            )
+
+    def test_preallocated_float64_outputs(self):
+        cfg = make_config(64)
+        res = module.run_scalar(cfg)
+        self.assertIsInstance(res.x, np.ndarray)
+        self.assertEqual(res.x.dtype, np.float64)
+        self.assertEqual(res.x.shape, (64,))
+        self.assertEqual(res.tick_index.dtype, np.int64)
+
+    def test_open_loop_feedback_disabled_pid_enabled(self):
+        cfg = make_config(64)
+        cfg["enable_feedback"] = False
+        res = module.run_scalar(cfg, diagnostics=True)
+        self.assertEqual(res.tick_index.tolist(), [0, 32])
+        self.assertTrue(bool(np.all(res.elec_force == 0.0)))
+        self.assertFalse(bool(res.enabled.any()))
+        self.assertEqual(res.pid_cmd[0], 0.0)       # x0=0 -> 0 V -> 0 cmd
+        self.assertNotEqual(res.pid_cmd[1], 0.0)    # external sine moved x by n=32
+
+
 if __name__ == "__main__":
     unittest.main()

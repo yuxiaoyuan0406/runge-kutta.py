@@ -48,3 +48,6 @@ python examples/closed_loop/main.py \
     --config examples/closed_loop/configs/xiong-2018-baseline.json
 python -m unittest discover -s tests -t .
 ```
+
+The pure scalar reference runner is `module.run_scalar(config)` (no SimPy);
+the SimPy and scalar references share the same `ClosedLoopModel.step()`.

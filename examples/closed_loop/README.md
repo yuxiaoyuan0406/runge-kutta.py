@@ -80,3 +80,27 @@ second-half duty (`(n % 32) >= 16`) as an explicit V1.2 model revision.
 ```bash
 $PY -m unittest discover -s tests -t . -v
 ```
+
+## Pure scalar reference (P2) and equivalence report
+
+The pure scalar runner has no SimPy dependency:
+
+```python
+import json, module
+cfg = json.load(open("examples/closed_loop/configs/xiong-2018-baseline.json"))
+result = module.run_scalar(cfg)          # default diagnostics off
+```
+
+`module.run_scalar(..., thermal_noise_samples=arr)` accepts an explicit
+pre-generated noise sample array shared across backends; `module.System(...)`
+accepts the same argument.  `module.set_diag_save(True)` / `get_diag_save()`
+is the recorder-only global diagnostic switch (default off; read at model
+construction; explicit `diagnostics=` overrides).  Open-loop sub-models can
+set `enable_feedback=False` and/or `enable_pid=False`.
+
+```bash
+$PY examples/closed_loop/compare_reference.py --duration 0.002 \
+    --archive-deterministic data/closed_loop_reference/p1_short_deterministic/result.npz \
+    --archive-noisy data/closed_loop_reference/p1_short_noisy_seed9784/result.npz \
+    --out /tmp/p2_reference_equivalence.json
+```
