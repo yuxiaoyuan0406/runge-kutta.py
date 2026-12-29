@@ -14,6 +14,23 @@ returned force is newton.
 from math import isfinite
 
 
+def electrostatic_force_value(
+    x: float,
+    pid_cmd: float,
+    enabled: bool,
+    C0: float,
+    gap: float,
+    v_ref: float,
+) -> float:
+    """Validation-free numeric core of the real plate force (Numba-compatible)."""
+    u_c = pid_cmd if enabled else 0.0
+    u = x / gap
+    coef = 0.5 * C0 / gap
+    F_t = coef * (v_ref - u_c) ** 2 / (1 - u) ** 2
+    F_b = coef * (u_c + v_ref) ** 2 / (1 + u) ** 2
+    return F_t - F_b
+
+
 def electrostatic_force(
     x: float,
     pid_cmd: float,
@@ -32,13 +49,12 @@ def electrostatic_force(
         raise ValueError(f"gap must be positive, got {gap!r}")
     if abs(x) >= gap:
         raise ValueError(f"|x| must be < gap to keep the parallel-plate model finite, got x={x!r}, gap={gap!r}")
+    return electrostatic_force_value(x, pid_cmd, enabled, C0, gap, v_ref)
 
-    u_c = pid_cmd if enabled else 0.0
-    u = x / gap
-    coef = 0.5 * C0 / gap
-    F_t = coef * (v_ref - u_c) ** 2 / (1 - u) ** 2
-    F_b = coef * (u_c + v_ref) ** 2 / (1 + u) ** 2
-    return F_t - F_b
+
+def feedback_enabled_value(n: int, R_fb: int, N_on: int) -> bool:
+    """Validation-free integer duty phase predicate (Numba-compatible)."""
+    return (n % R_fb) >= (R_fb - N_on)
 
 
 def feedback_enabled(n: int, R_fb: int, N_on: int) -> bool:
@@ -52,7 +68,7 @@ def feedback_enabled(n: int, R_fb: int, N_on: int) -> bool:
         raise ValueError(f"R_fb must be a positive integer, got {R_fb!r}")
     if not isinstance(N_on, int) or not (0 <= N_on <= R_fb):
         raise ValueError(f"N_on must satisfy 0 <= N_on <= R_fb, got N_on={N_on!r}, R_fb={R_fb!r}")
-    return (n % R_fb) >= (R_fb - N_on)
+    return feedback_enabled_value(n, R_fb, N_on)
 
 
 def enabled_steps(duty_cycle: float, R_fb: int) -> int:

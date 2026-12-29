@@ -104,3 +104,25 @@ $PY examples/closed_loop/compare_reference.py --duration 0.002 \
     --archive-noisy data/closed_loop_reference/p1_short_noisy_seed9784/result.npz \
     --out /tmp/p2_reference_equivalence.json
 ```
+
+## Numba backend (P3)
+
+The modular Numba backend lives in `module/numba_backend.py` and is reached
+through the lazy entry `module.run_numba(config, ...)` / `module.warmup_numba()`.
+Each module formula is an independently compiled `@njit` wrapper of the same
+pure scalar function; the compiled scheduler only composes them in integer
+causal order.  Thermal noise is a pre-generated PCG64 block
+(`Noise.fill_normal_chunk(N)`, identical to sequential `next()` draws).
+
+```bash
+$PY examples/closed_loop/compare_numba.py --duration 0.002 --out /tmp/p3_numba_equivalence.json
+$PY examples/closed_loop/benchmark_numba.py --duration 1.024 --repeat 2 --out /tmp/p3_bench_standard.json
+$PY examples/closed_loop/benchmark_numba.py --duration 1.024 --repeat 1 --skip-warmup --out /tmp/p3_bench_cold.json
+$PY examples/closed_loop/functional_128mhz.py --duration 1.024 --out /tmp/p3_128mhz.json
+$PY examples/closed_loop/verify_noise_stats.py --duration 10.24 --out /tmp/p3_noise_stats.json
+```
+
+Limitations of the Numba backend (clear `NotImplementedError`, Python
+references remain available): default sine external acceleration only;
+pass-through ADC only; readout noise only through `readout_noise_asd` (explicit
+PCG64 block); no custom Python callbacks or FSM controller.

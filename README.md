@@ -51,3 +51,7 @@ python -m unittest discover -s tests -t .
 
 The pure scalar reference runner is `module.run_scalar(config)` (no SimPy);
 the SimPy and scalar references share the same `ClosedLoopModel.step()`.
+
+The optional modular Numba backend is `module.run_numba(config)` (lazy import;
+requires numba).  See `examples/closed_loop/README.md` for the comparison,
+benchmark, 128 MHz functional test and noise-statistics scripts.

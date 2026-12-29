@@ -90,6 +90,23 @@ class Noise:
         self.__counter += 1
         return next(self._generator)
 
+    def fill_normal_chunk(self, length):
+        """Draw a block of ``length`` samples from the same explicit RNG stream.
+
+        The returned 1-D float64 array is equivalent to calling ``next()``
+        ``length`` times in sequence (same PCG64 stream and parameters), but
+        avoids per-sample Python generator overhead for long simulations.
+        """
+        if not isinstance(length, (int, np.integer)) or int(length) < 0:
+            raise ValueError(f"length must be a non-negative integer, got {length!r}")
+        length = int(length)
+        if length == 0:
+            return np.empty(0, dtype=np.float64)
+        return np.asarray(
+            self._rng.normal(loc=self.mean, scale=self.std, size=length),
+            dtype=np.float64,
+        )
+
     @classmethod
     def generate(cls, length, noise_power, sample_time, mean, shape=(1,), seed=9784):
         """

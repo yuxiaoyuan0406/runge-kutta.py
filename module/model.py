@@ -28,6 +28,7 @@ import numpy as np
 from .actuator import electrostatic_force, feedback_enabled, enabled_steps
 from .controller import PIDController
 from .diagnostics import get_diag_save
+from .excitation import sine_acceleration
 from .noise import Noise
 from .plant import rk4_step, validate_plant_params
 from .sensor import ReadoutChain
@@ -184,12 +185,12 @@ class ClosedLoopModel:
         self.extern_accel_amp = float(cfg["extern_accel_amp"])
         self.extern_accel_freq = float(cfg["extern_accel_freq"])
         if extern_accel is None:
-            amp = self.extern_accel_amp
-            freq = self.extern_accel_freq
-            self._extern_accel_func = lambda t: amp * sin(2.0 * pi * freq * t)
+            self._use_sine = True
+            self._extern_accel_func = None
         else:
             if not callable(extern_accel):
                 raise TypeError("extern_accel must be callable or None")
+            self._use_sine = False
             self._extern_accel_func = extern_accel
 
         # Thermal noise: explicit sample array > Noise object > config ASD.
@@ -286,7 +287,10 @@ class ClosedLoopModel:
 
     def _forcing(self, t: float, x_stage: float) -> float:
         """Total acceleration at stage displacement ``x_stage`` (m/s^2)."""
-        a_total = self._extern_accel_func(t)
+        if self._use_sine:
+            a_total = sine_acceleration(t, self.extern_accel_amp, self.extern_accel_freq)
+        else:
+            a_total = self._extern_accel_func(t)
         if self.enable_feedback:
             a_total = a_total + electrostatic_force(
                 x_stage,

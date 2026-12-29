@@ -42,6 +42,37 @@ def plant_deriv(x: float, v: float, a_total: float, mass: float, spring_coef: fl
     return v, a_total - (spring_coef * x + damping_coef * v) / mass
 
 
+def rk4_stage_state(x: float, v: float, kx: float, kv: float, dt: float, factor: float):
+    """Intermediate RK4 state: ``(x, v) + factor * dt * (kx, kv)``."""
+    return x + kx * dt * factor, v + kv * dt * factor
+
+
+def rk4_combine(
+    x: float,
+    v: float,
+    dt: float,
+    k1x: float,
+    k1v: float,
+    k2x: float,
+    k2v: float,
+    k3x: float,
+    k3v: float,
+    k4x: float,
+    k4v: float,
+    noise_sample: float = 0.0,
+):
+    """Combine the four RK4 stage derivatives and advance ``(x, v)``.
+
+    The thermal noise sample is added to the averaged acceleration derivative
+    before multiplying by ``dt`` (frozen step-end injection semantics).
+    """
+    avg_dx = (k1x + 2 * k2x + 2 * k3x + k4x) / 6
+    avg_dv = (k1v + 2 * k2v + 2 * k3v + k4v) / 6
+    x_new = x + dt * avg_dx
+    v_new = v + dt * (avg_dv + noise_sample)
+    return x_new, v_new
+
+
 def rk4_step(
     x: float,
     v: float,
@@ -74,21 +105,17 @@ def rk4_step(
 
     k1x, k1v = plant_deriv(x, v, forcing(t, x), mass, spring_coef, damping_coef)
 
-    x2 = x + k1x * dt / 2
-    v2 = v + k1v * dt / 2
-    k2x, k2v = plant_deriv(x2, v2, forcing(t + dt / 2, x2), mass, spring_coef, damping_coef)
+    x2, v2 = rk4_stage_state(x, v, k1x, k1v, dt, 0.5)
+    k2x, k2v = plant_deriv(x2, v2, forcing(t + dt * 0.5, x2), mass, spring_coef, damping_coef)
 
-    x3 = x + k2x * dt / 2
-    v3 = v + k2v * dt / 2
-    k3x, k3v = plant_deriv(x3, v3, forcing(t + dt / 2, x3), mass, spring_coef, damping_coef)
+    x3, v3 = rk4_stage_state(x, v, k2x, k2v, dt, 0.5)
+    k3x, k3v = plant_deriv(x3, v3, forcing(t + dt * 0.5, x3), mass, spring_coef, damping_coef)
 
-    x4 = x + k3x * dt
-    v4 = v + k3v * dt
+    x4, v4 = rk4_stage_state(x, v, k3x, k3v, dt, 1.0)
     k4x, k4v = plant_deriv(x4, v4, forcing(t + dt, x4), mass, spring_coef, damping_coef)
 
-    avg_dx = (k1x + 2 * k2x + 2 * k3x + k4x) / 6
-    avg_dv = (k1v + 2 * k2v + 2 * k3v + k4v) / 6
-
-    x_new = x + dt * avg_dx
-    v_new = v + dt * (avg_dv + noise_sample)
-    return x_new, v_new
+    return rk4_combine(
+        x, v, dt,
+        k1x, k1v, k2x, k2v, k3x, k3v, k4x, k4v,
+        noise_sample,
+    )

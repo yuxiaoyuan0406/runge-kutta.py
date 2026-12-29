@@ -14,6 +14,15 @@ modifies the true displacement.
 from math import isfinite
 
 
+def c2v_voltage_value(x: float, C0: float, gap: float, Cf: float, v_ref: float) -> float:
+    """Validation-free C2V numeric core (Numba-compatible)."""
+    u = x / gap
+    C_t = C0 / (1 - u)
+    C_b = C0 / (1 + u)
+    k_cv = (v_ref - (-v_ref)) / Cf
+    return k_cv * (C_t - C_b)
+
+
 def c2v_voltage(x: float, C0: float, gap: float, Cf: float, v_ref: float) -> float:
     """C2V output voltage (V) for displacement ``x`` (m).  Zero at ``x == 0``."""
     for name, value in (("x", x), ("C0", C0), ("gap", gap), ("Cf", Cf), ("v_ref", v_ref)):
@@ -28,11 +37,7 @@ def c2v_voltage(x: float, C0: float, gap: float, Cf: float, v_ref: float) -> flo
     if abs(x) >= gap:
         raise ValueError(f"|x| must be < gap to keep the parallel-plate model finite, got x={x!r}, gap={gap!r}")
 
-    u = x / gap
-    C_t = C0 / (1 - u)
-    C_b = C0 / (1 + u)
-    k_cv = (v_ref - (-v_ref)) / Cf
-    return k_cv * (C_t - C_b)
+    return c2v_voltage_value(x, C0, gap, Cf, v_ref)
 
 
 class PassThroughADC:
