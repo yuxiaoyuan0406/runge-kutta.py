@@ -56,6 +56,8 @@ class System:
         thermal_noise_samples=None,
         enable_feedback=None,
         enable_pid=None,
+        controller=None,
+        command_quantizer=None,
     ) -> None:
         self.env = env
         self.model = ClosedLoopModel(
@@ -68,6 +70,8 @@ class System:
             readout_noise=readout_noise,
             enable_feedback=enable_feedback,
             enable_pid=enable_pid,
+            controller=controller,
+            command_quantizer=command_quantizer,
             backend_label="python-simpy",
         )
         self.config = self.model.config

@@ -1,5 +1,9 @@
 '''
-The PID module.
+Legacy quantized PID module (sign quantizer, integral1/integral2).
+
+KEPT ONLY for old examples / historical comparison.  It is NOT part of the
+frozen V1.3 closed-loop baseline; the baseline reduced P/I/D controller is
+``module.controller.PIDController``.
 '''
 import simpy
 import numpy as np

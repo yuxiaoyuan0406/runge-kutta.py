@@ -120,9 +120,31 @@ $PY examples/closed_loop/benchmark_numba.py --duration 1.024 --repeat 2 --out /t
 $PY examples/closed_loop/benchmark_numba.py --duration 1.024 --repeat 1 --skip-warmup --out /tmp/p3_bench_cold.json
 $PY examples/closed_loop/functional_128mhz.py --duration 1.024 --out /tmp/p3_128mhz.json
 $PY examples/closed_loop/verify_noise_stats.py --duration 10.24 --out /tmp/p3_noise_stats.json
+$PY examples/closed_loop/compare_extended_stats.py --duration 10.24 --out /tmp/extended_scalar_vs_numba.json
 ```
 
 Limitations of the Numba backend (clear `NotImplementedError`, Python
 references remain available): default sine external acceleration only;
 pass-through ADC only; readout noise only through `readout_noise_asd` (explicit
 PCG64 block); no custom Python callbacks or FSM controller.
+
+### Controller / command-quantizer plugin boundary (Python references)
+
+`module.System`, `module.run_scalar` and `ClosedLoopModel` accept:
+
+- `controller`: optional object implementing `tick(measurement, target) -> command`
+  (and optionally `get_state()` / `reset()`).  Default:
+  `module.controller.PIDController`.
+- `command_quantizer`: optional callable or object with `quantize(command)` /
+  `map(command)` applied between the controller output and the actuator
+  command (default identity).  The recorded `pid_cmd` remains the raw
+  controller output; the actuator receives the mapped physical command.
+
+This is the extension point reserved for future FSM / quantized-feedback
+controllers and output quantizers.  It does not implement FSM or any concrete
+quantization algorithm in this round.  The Numba backend supports only the
+built-in reduced P/I/D controller and identity quantizer; passing a custom
+controller or quantizer to `run_numba` raises `NotImplementedError`.  Explicit
+readout-noise sample arrays are not added to the Numba API in this round
+(baseline readout noise remains off; configured `readout_noise_asd` is
+supported as a PCG64 block).

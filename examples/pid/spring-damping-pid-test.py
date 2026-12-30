@@ -1,5 +1,13 @@
 '''
 Author: Yu Xiaoyuan
+
+LEGACY REFERENCE ONLY (V1.3 frozen baseline is ``examples/closed_loop/``).
+
+This script keeps the original 5th-order continuous PID (``a1..a5, b1, b2``)
+and the legacy first-half duty sequence.  It is retained unchanged as the old
+SimPy effective-sequence comparison source for
+``examples/closed_loop/verify_timing.py``; it is NOT the new frozen baseline
+and must not be cited as the scheme-A reduced P/I/D reference.
 '''
 import argparse
 import json

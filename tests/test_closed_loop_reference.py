@@ -124,6 +124,20 @@ class TestActuator(unittest.TestCase):
         seq = [feedback_enabled(n, R, N_on) for n in range(1000)]
         self.assertEqual(seq, [False] * 500 + [True] * 500)
 
+    def test_duty_boundary_points(self):
+        checks = [
+            (32, 16, {0: False, 15: False, 16: True, 31: True,
+                      32: False, 47: False, 48: True, 63: True}),
+            (1000, 500, {0: False, 499: False, 500: True, 999: True,
+                         1000: False, 1499: False, 1500: True}),
+        ]
+        for R_fb, N_on, points in checks:
+            for n, expected in points.items():
+                self.assertEqual(
+                    feedback_enabled(n, R_fb, N_on), expected,
+                    f"R_fb={R_fb} N_on={N_on} n={n}",
+                )
+
 
 class TestSensor(unittest.TestCase):
     def test_zero_sign_symmetry_small_signal(self):
@@ -422,6 +436,109 @@ class TestP2ScalarReference(unittest.TestCase):
         self.assertFalse(bool(res.enabled.any()))
         self.assertEqual(res.pid_cmd[0], 0.0)       # x0=0 -> 0 V -> 0 cmd
         self.assertNotEqual(res.pid_cmd[1], 0.0)    # external sine moved x by n=32
+
+
+class _ZeroController:
+    """Dummy controller: always outputs 0, counts ticks."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def tick(self, measurement, target):
+        self.calls += 1
+        return 0.0
+
+    def get_state(self):
+        return {}
+
+
+class _ConstController:
+    """Dummy controller: always outputs 1.0."""
+
+    def tick(self, measurement, target):
+        return 1.0
+
+    def get_state(self):
+        return {}
+
+
+class _ConstQuantizer:
+    """Dummy command mapper: maps any controller output to 0.5."""
+
+    def map(self, command):
+        return 0.5
+
+
+class TestPluginInterfaces(unittest.TestCase):
+    """P3 follow-up: controller / command-quantizer plugin boundaries (4b)."""
+
+    def test_custom_controller_replaces_pid_without_scheduler_change(self):
+        cfg = make_config(64)
+        ctrl = _ZeroController()
+        res = module.run_scalar(cfg, controller=ctrl, diagnostics=True)
+        self.assertEqual(ctrl.calls, 2)
+        self.assertEqual(res.tick_index.tolist(), [0, 32])
+        self.assertEqual(res.pid_cmd.shape, (2,))
+        self.assertTrue(bool(np.all(res.pid_cmd == 0.0)))
+        # C2V measurement chain still runs at every tick.
+        self.assertEqual(res.v_meas.shape, (2,))
+        self.assertEqual(res.metadata["controller"], "_ZeroController")
+        self.assertTrue(res.metadata["custom_controller"])
+        self.assertEqual(res.metadata["command_quantizer"], "identity")
+
+    def test_custom_command_quantizer_maps_actuator_command_not_recorded_pid(self):
+        cfg = make_config(64)
+        res = module.run_scalar(
+            cfg, controller=_ConstController(), command_quantizer=_ConstQuantizer(),
+            diagnostics=True,
+        )
+        # Recorded pid_cmd is the raw controller output (1.0); the actuator
+        # receives the mapped physical command (0.5) from step 1 onward.
+        self.assertTrue(bool(np.all(res.pid_cmd == 1.0)))
+        self.assertEqual(res.metadata["command_quantizer"], "_ConstQuantizer")
+        self.assertTrue(res.metadata["custom_command_quantizer"])
+        expected_force = electrostatic_force(
+            float(res.x[16]), 0.5, True,
+            cfg["C0"], cfg["gap"], cfg["v_ref"],
+        )
+        other_force = electrostatic_force(
+            float(res.x[16]), 1.0, True,
+            cfg["C0"], cfg["gap"], cfg["v_ref"],
+        )
+        self.assertAlmostEqual(float(res.elec_force[16]), expected_force, places=18)
+        self.assertNotEqual(expected_force, other_force)
+
+    def test_identity_quantizer_is_numerically_identical_to_baseline(self):
+        cfg = make_config(128, noise_asd=1e-5, seed=123)
+        base = module.run_scalar(cfg, diagnostics=True)
+        ident = module.run_scalar(cfg, diagnostics=True, command_quantizer=lambda v: v)
+        np.testing.assert_array_equal(base.x, ident.x)
+        np.testing.assert_array_equal(base.pid_cmd, ident.pid_cmd)
+        np.testing.assert_array_equal(base.v_meas, ident.v_meas)
+
+    def test_custom_controller_and_quantizer_on_simpy_adapter(self):
+        env = simpy.Environment()
+        system = module.System(
+            env, make_config(64), controller=_ConstController(),
+            command_quantizer=_ConstQuantizer(),
+        )
+        env.run()
+        self.assertTrue(bool(np.all(system.result.pid_cmd == 1.0)))
+        self.assertEqual(system.result.metadata["controller"], "_ConstController")
+
+    def test_numba_rejects_custom_controller_or_quantizer(self):
+        cfg = make_config(64)
+        with self.assertRaises(NotImplementedError):
+            module.run_numba(cfg, controller=_ConstController())
+        with self.assertRaises(NotImplementedError):
+            module.run_numba(cfg, command_quantizer=lambda v: v)
+
+    def test_invalid_plugin_objects_rejected(self):
+        cfg = make_config(64)
+        with self.assertRaises(TypeError):
+            module.run_scalar(cfg, controller=object())
+        with self.assertRaises(TypeError):
+            module.run_scalar(cfg, command_quantizer=object())
 
 
 if __name__ == "__main__":

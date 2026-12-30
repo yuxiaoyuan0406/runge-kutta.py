@@ -197,6 +197,8 @@ def run_numba(
     readout_noise=None,
     enable_feedback=None,
     enable_pid=None,
+    controller=None,
+    command_quantizer=None,
 ):
     """Run the compiled closed loop; returns :class:`module.model.SystemResult`.
 
@@ -219,6 +221,12 @@ def run_numba(
             raise NotImplementedError(
                 "numba backend supports only pass-through ADC (baseline)"
             )
+    if controller is not None or command_quantizer is not None:
+        raise NotImplementedError(
+            "numba backend supports only the built-in reduced P/I/D controller "
+            "and identity command quantizer; use the Python references for "
+            "custom controllers/quantizers"
+        )
 
     model = ClosedLoopModel(
         config,

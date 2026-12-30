@@ -98,6 +98,8 @@ class ClosedLoopModel:
         readout_noise=None,
         enable_feedback=None,
         enable_pid=None,
+        controller=None,
+        command_quantizer=None,
         backend_label: str = "python-scalar",
     ) -> None:
         self.config = copy.deepcopy(dict(config))
@@ -253,13 +255,47 @@ class ClosedLoopModel:
             readout_noise=self.readout_noise, adc=adc,
         )
 
-        # Controller (scheme A reduced P/I/D).
-        self.controller = PIDController(self.a1, self.a2, self.a3, target=self.pid_target)
+        # Controller (scheme A reduced P/I/D by default) + optional command
+        # quantizer/mapper between controller output and actuator command.
+        # The scheduler only relies on the uniform ``tick(measurement, target)``
+        # protocol, so future FSM/quantized controllers can be plugged in
+        # without touching Plant/Actuator/Scheduler.
+        if controller is None:
+            self.controller = PIDController(
+                self.a1, self.a2, self.a3, target=self.pid_target
+            )
+            self.controller_name = "PIDController"
+        else:
+            if not callable(getattr(controller, "tick", None)):
+                raise TypeError("controller must provide a callable tick(measurement, target)")
+            self.controller = controller
+            self.controller_name = type(controller).__name__
+        self._custom_controller = controller is not None
+
+        self.command_quantizer = command_quantizer
+        if command_quantizer is None:
+            self._quantizer_callable = None
+            self.command_quantizer_name = "identity"
+        else:
+            if callable(command_quantizer):
+                quantizer_fn = command_quantizer
+            elif callable(getattr(command_quantizer, "quantize", None)):
+                quantizer_fn = command_quantizer.quantize
+            elif callable(getattr(command_quantizer, "map", None)):
+                quantizer_fn = command_quantizer.map
+            else:
+                raise TypeError(
+                    "command_quantizer must be callable or provide quantize()/map()"
+                )
+            self._quantizer_callable = quantizer_fn
+            self.command_quantizer_name = type(command_quantizer).__name__
+        self._custom_command_quantizer = command_quantizer is not None
 
         # State.
         self.x = float(self.initial_state[0])
         self.v = float(self.initial_state[1])
         self.pid_cmd = 0.0
+        self._actuator_cmd = 0.0
         self.held_v_meas = 0.0
         self.enabled = feedback_enabled(0, self.R_fb, self.N_on) if self.enable_feedback else False
         self._pid_cmd_hold = 0.0
@@ -315,10 +351,11 @@ class ClosedLoopModel:
         x = self.x
         v = self.v
         pid_cmd = self.pid_cmd
+        actuator_cmd = self._actuator_cmd
         enabled = self.enabled
 
         snapshot_x = x
-        self._pid_cmd_hold = pid_cmd
+        self._pid_cmd_hold = actuator_cmd
         self._enabled_hold = enabled
 
         if self._noise_samples is not None:
@@ -334,7 +371,7 @@ class ClosedLoopModel:
         if self.diagnostics:
             res.v[n] = v
             force = (
-                electrostatic_force(x, pid_cmd, enabled, self.C0, self.gap, self.v_ref)
+                electrostatic_force(x, actuator_cmd, enabled, self.C0, self.gap, self.v_ref)
                 if self.enable_feedback
                 else 0.0
             )
@@ -364,6 +401,28 @@ class ClosedLoopModel:
                 self.held_v_meas = self.readout.measure(snapshot_x)
             if n % self.R_pid == 0:
                 pid_cmd = self.controller.tick(self.held_v_meas, self.pid_target)
+                if not isinstance(pid_cmd, (int, float, np.floating, np.integer)):
+                    raise TypeError(
+                        f"controller.tick must return a real number, got {pid_cmd!r}"
+                    )
+                pid_cmd = float(pid_cmd)
+                if not isfinite(pid_cmd):
+                    raise ValueError(f"controller output is not finite at step {n}: {pid_cmd!r}")
+                if self._quantizer_callable is not None:
+                    actuator_cmd = self._quantizer_callable(pid_cmd)
+                    if not isinstance(actuator_cmd, (int, float, np.floating, np.integer)):
+                        raise TypeError(
+                            "command_quantizer must return a real number, "
+                            f"got {actuator_cmd!r}"
+                        )
+                    actuator_cmd = float(actuator_cmd)
+                    if not isfinite(actuator_cmd):
+                        raise ValueError(
+                            f"quantized actuator command is not finite at step {n}: "
+                            f"{actuator_cmd!r}"
+                        )
+                else:
+                    actuator_cmd = pid_cmd
                 k = self._tick_k
                 res.tick_index[k] = n
                 res.pid_cmd[k] = pid_cmd
@@ -371,6 +430,7 @@ class ClosedLoopModel:
                 self._tick_k = k + 1
         else:
             pid_cmd = 0.0
+            actuator_cmd = 0.0
 
         # 3) Feedback phase (last): enable state for the next micro-step.
         self.enabled = feedback_enabled(n + 1, self.R_fb, self.N_on) if self.enable_feedback else False
@@ -378,6 +438,7 @@ class ClosedLoopModel:
         self.x = x
         self.v = v
         self.pid_cmd = pid_cmd
+        self._actuator_cmd = actuator_cmd
         self._next_n = n + 1
 
     def finalize(self) -> SystemResult:
@@ -425,6 +486,10 @@ class ClosedLoopModel:
             "adc": type(self.readout.adc).__name__,
             "enable_feedback": self.enable_feedback,
             "enable_pid": self.enable_pid,
+            "controller": self.controller_name,
+            "command_quantizer": self.command_quantizer_name,
+            "custom_controller": bool(self._custom_controller),
+            "custom_command_quantizer": bool(self._custom_command_quantizer),
             "runtime": self.runtime,
             "final_state": [float(self.result.final_state[0]), float(self.result.final_state[1])],
             "config": copy.deepcopy(self.config),
@@ -450,6 +515,8 @@ def run_scalar(
     readout_noise=None,
     enable_feedback=None,
     enable_pid=None,
+    controller=None,
+    command_quantizer=None,
 ) -> SystemResult:
     """Pure scalar (SimPy-free) reference runner.
 
@@ -466,6 +533,8 @@ def run_scalar(
         readout_noise=readout_noise,
         enable_feedback=enable_feedback,
         enable_pid=enable_pid,
+        controller=controller,
+        command_quantizer=command_quantizer,
         backend_label="python-scalar",
     )
     for _ in range(model.N_total):
