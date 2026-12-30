@@ -24,7 +24,8 @@ From the repository root on the remote machine:
 ```bash
 PY=/home/dennis/anaconda3/envs/simu/bin/python
 
-# Full frozen benchmark (4.096 MHz x 1.024 s, 4,194,304 mechanical steps)
+# Default closed-loop run (1/128 MHz mechanical step, 0.008 s = 1,024,000 steps;
+# matches the MATLAB comparison case; use --no-noise for zero-noise pointwise runs)
 $PY examples/closed_loop/main.py \
     --config examples/closed_loop/configs/xiong-2018-baseline.json
 
@@ -37,8 +38,11 @@ $PY examples/closed_loop/main.py \
 
 `parameters/xiong-2018.json` can also be passed directly to `--config`
 (deterministic zero-noise defaults for timing/input keys not present there);
-the explicit benchmark config above is the frozen baseline with 125 Hz / 1 g
-input (`9.80665 m/s^2` peak) and thermal noise `1 ug/sqrt(Hz)`.
+the explicit baseline config above defaults to `mechanic_dt = 1/128 MHz`
+(`7.8125e-09 s`), `runtime = 0.008 s` (1,024,000 mechanical steps,
+1,024 PID ticks at 128 kHz), 125 Hz / 1 g input (`9.80665 m/s^2` peak) and
+thermal noise `1 ug/sqrt(Hz)`.  The MATLAB data comparison (zero noise)
+corresponds to `--no-noise` or `thermal_noise_asd = 0`.
 
 ## Default output (task book 5.6)
 

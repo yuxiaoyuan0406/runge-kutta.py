@@ -1,6 +1,6 @@
 {
-    "runtime": 1.024,
-    "mechanic_dt": 2.44140625e-07,
+    "runtime": 0.008,
+    "mechanic_dt": 7.8125e-09,
     "samp_rate": 128000.0,
     "fs_pid": 128000.0,
     "fs_sense": 128000.0,
